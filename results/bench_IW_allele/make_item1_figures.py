@@ -6,7 +6,7 @@ figures/figure_data/item1_species_<scenario>.tsv). Rows: the 4 cases, each with 
 sibling) as bars laid out in the truth walk's step order (length normalised; true length in the row label).
 Columns, labelled RCK MC, CoRAL and CE: rck_mc (haplotype-aware: a base counts as covered only by an inferred species on the same allele,
 after the per-phase-block A/B swap the scorer chooses), CoRAL and CE (haplotype-blind, as they have no
-alleles; linear walks kept). Each base is coloured by the inferred species covering it, with multiplicity
+alleles; linear walks kept by default, dropped with --baseline-variant walks_dropped). Each base is coloured by the inferred species covering it, with multiplicity
 (make_species_matrix_figure.coverage_pieces); a base covered by several is split in height.
 
 Colours follow the role of the inferred species in that panel, the same in every panel: the species paired
@@ -19,6 +19,11 @@ aa_species_matrix, phased within blocks for rck_mc, blind for CoRAL / CE); for a
 (allelic_bench.py, INPUT PATCH). rck_bulk is not shown (graph builder only).
 
     python make_item1_figures.py     # local, seconds, no Gurobi
+    python make_item1_figures.py --baseline-variant walks_dropped
+        # CoRAL / CE on their cycles only (coral:walks_dropped, ce:walks_dropped; 2026-11-28, IW report): writes
+        # figures/item1_species_<scenario>_walks_dropped.{png,pdf} and figure_data/item1_species_<scenario>_walks_dropped.tsv
+        # next to the walks-kept files (left as they are), with the report's wording (scenario and seed, no internal
+        # names). The default (walks_kept) reproduces the existing figures.
 """
 import os
 import sys
@@ -45,6 +50,21 @@ FIG = os.path.join(HERE, "figures")
 PANELS = [("rck_mc", "", "native", True, "RCK MC"),
           ("coral", "walks_kept", "baf_major", False, "CoRAL"),
           ("ce", "walks_kept", "baf_major", False, "CE")]
+SUFFIX = ""
+SCENARIO_TITLES = {"sib_opp_mirror": "Sibling, opposite allele, mirrored clone weights",
+                   "sib_opp_shared": "Sibling, opposite allele, shared clone weights",
+                   "sib_mixed_mirror": "Sibling, mixed alleles, mirrored clone weights"}
+
+
+def set_variant(variant):
+    """CoRAL / CE panels with linear walks kept (default) or dropped (cycles only)."""
+    global PANELS, SUFFIX
+    if variant not in ("walks_kept", "walks_dropped"):
+        raise ValueError(variant)
+    PANELS = [PANELS[0]] + [(m, variant, ph, h, t) for m, _v, ph, h, t in PANELS[1:]]
+    SUFFIX = "" if variant == "walks_kept" else "_" + variant
+
+
 ROLE_COLOURS = {"outer": smf.PALETTE[0], "sibling": smf.PALETTE[1]}
 EXTRA_COLOURS = smf.PALETTE[2:]
 
@@ -112,8 +132,12 @@ def draw_scenario(scenario):
                     text, score = "missed", "covered by " + (", ".join(others) or "none")
                 ax.text(1.03, y, "%s\n%s" % (text, score), va="center", ha="left", fontsize=7, color=smf.INK,
                         linespacing=1.3)
-                ylabels.append((y, "%s %s\n%s, %d kb" % (case["name"].rsplit("_", 1)[1], case["stratum"], role,
-                                                          round(total / 1e3))))
+                if SUFFIX:
+                    ylabels.append((y, "seed %s, %s\n%s, %d kb" % (case["name"].rsplit("_s", 1)[1], case["stratum"], role,
+                                                                   round(total / 1e3))))
+                else:
+                    ylabels.append((y, "%s %s\n%s, %d kb" % (case["name"].rsplit("_", 1)[1], case["stratum"], role,
+                                                              round(total / 1e3))))
                 rows_out.append({"scenario": scenario, "case": case["name"], "stratum": case["stratum"],
                                  "method": method, "variant": variant or "", "haplotype_aware": with_hap,
                                  "truth": t.name, "role": role, "truth_len_bp": int(total), "paired": paired,
@@ -137,23 +161,29 @@ def draw_scenario(scenario):
     handles += [Patch(facecolor=smf.UNCOVERED, label="not covered")]
     fig.legend(handles=handles, loc="lower center", bbox_to_anchor=(0.5, 0.025), ncol=len(handles), frameon=False,
                fontsize=8)
-    fig.suptitle("%s: truth species covered by each method's species (position along the truth walk)" % scenario,
-                 fontsize=11, x=0.01, ha="left")
+    fig.suptitle("%s: truth species covered by each method's species (position along the truth walk)" % (
+                 SCENARIO_TITLES[scenario] if SUFFIX else scenario), fontsize=11, x=0.01, ha="left")
     fig.text(0.01, 0.005, "RCK MC: a base counts as covered only by a species on the same allele (within phase blocks). "
-             "CoRAL and CE report no alleles, so their coverage is haplotype-blind; linear walks kept.",
+             "CoRAL and CE report no alleles, so their coverage is haplotype-blind; " +
+             ("cycles only (linear walks dropped)." if SUFFIX else "linear walks kept."),
              fontsize=7, color=smf.INK_MUTED, ha="left", va="bottom")
     fig.subplots_adjust(left=0.1, right=0.995, top=0.9, bottom=0.14, wspace=0.08)
-    path = os.path.join(FIG, "item1_species_" + scenario)
+    path = os.path.join(FIG, "item1_species_" + scenario + SUFFIX)
     for ext in ("png", "pdf"):
         fig.savefig("%s.%s" % (path, ext), dpi=200)
     plt.close(fig)
     os.makedirs(os.path.join(FIG, "figure_data"), exist_ok=True)
-    pd.DataFrame(rows_out).to_csv(os.path.join(FIG, "figure_data", "item1_species_%s.tsv" % scenario), sep="\t", index=False)
+    pd.DataFrame(rows_out).to_csv(os.path.join(FIG, "figure_data", "item1_species_%s%s.tsv" % (scenario, SUFFIX)), sep="\t", index=False)
     print("wrote " + path + ".{png,pdf}")
 
 
 def main():
+    import argparse
     import logging
+    p = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    p.add_argument("--baseline-variant", choices=["walks_kept", "walks_dropped"], default="walks_kept",
+                   help="CoRAL / CE scoring variant (default walks_kept: the existing figures)")
+    set_variant(p.parse_args().baseline_variant)
     logging.disable(logging.INFO)
     os.makedirs(FIG, exist_ok=True)
     for s in ir.SCENARIOS:

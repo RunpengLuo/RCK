@@ -33,6 +33,18 @@ OUT = os.path.join(HERE, "topology_plots", "compare_ce")
 CASES = [("iw_intpsi", "hard_S2_s15001"), ("iw_allelic", "sib_opp_shared_s18004")]
 CE_VARIANT = "walks_kept"
 BLIND = [("CoRAL", "coral", mcp.CORAL_VARIANT), ("CE", "ce", CE_VARIANT)]  # haplotype-blind methods, drawn in this order
+
+
+def set_variant(variant):
+    """--baseline-variant: CoRAL and CE scored with linear walks kept (default, the existing figures) or dropped
+    (cycles only, score_nolinear/; as the IW report scores them). Sets make_compare_plots.CORAL_VARIANT, CE_VARIANT
+    and BLIND."""
+    global CE_VARIANT, BLIND
+    mcp.set_variant(variant)
+    CE_VARIANT = variant
+    BLIND = [("CoRAL", "coral", mcp.CORAL_VARIANT), ("CE", "ce", CE_VARIANT)]
+
+
 TITLES = {"truth": "truth (simulator)", "RCK MC": "RCK MC (strict species; haplotypes within phase blocks)",
           "CoRAL": "CoRAL (strict cycles; no alleles)", "CE": "CE (strict cycles; no alleles)"}
 

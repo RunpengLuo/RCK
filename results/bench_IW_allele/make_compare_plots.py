@@ -37,7 +37,10 @@ For each case in CASES, writes topology_plots/compare/<k>_<case>/:
                                J_seg | J_adj (--layout pair); the earlier one-panel versions are *_onepanel.
   README.txt                   the case, why it was chosen, and its scores (RCK MC vs CoRAL)
 
-CoRAL here is CoRAL 3.1.1 as benchmarked: decomposition-only, linear walks kept (`coral:walks_kept`); on
+CoRAL here is CoRAL 3.1.1 as benchmarked: decomposition-only, linear walks kept (`coral:walks_kept`) by default;
+`--baseline-variant walks_dropped --topology-case ...` draws CoRAL's cycles only (`coral:walks_dropped`, as the IW report
+scores it) into topology_compare_walks_dropped.png + topology_compare_walks_dropped_README.txt (report wording; an
+empty answer is an empty panel; nothing existing is overwritten). On
 sib_opp_mirror_s17006 it ran on the zero-read-patched graph (allelic_bench.py), not one of these cases. Run
 folders are only read. ~1-2 min per case, so the set runs as a Slurm array (compare_plots.sbatch), one case per
 task; no Gurobi.
@@ -58,6 +61,7 @@ the axis and are drawn clipped to it.
 import argparse
 import glob
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -90,6 +94,39 @@ CASES = [
      "CoRAL: J_seg 0.21, none exact."),
 ]
 CORAL_VARIANT = "walks_kept"
+# --baseline-variant walks_dropped (2026-11-28, IW report): CoRAL scored on its cycles only (score_nolinear/). The
+# figure then goes to topology_compare_walks_dropped.png next to the walks-kept one (nothing is overwritten), with
+# the report's reader-facing wording (case as "nested, S = 1, seed 14003", no internal set / class names) and an empty
+# CoRAL panel when CoRAL returned no cycle. The default (walks_kept) reproduces the existing figures unchanged.
+SUFFIX = ""
+
+
+def set_variant(variant):
+    """Score CoRAL with linear walks kept (default) or dropped; sets CORAL_VARIANT and the output suffix."""
+    global CORAL_VARIANT, SUFFIX
+    if variant not in ("walks_kept", "walks_dropped"):
+        raise ValueError(variant)
+    CORAL_VARIANT = variant
+    SUFFIX = "" if variant == "walks_kept" else "_" + variant
+
+
+SCENARIO_NAMES = {"sib_opp_mirror": "opposite allele, mirrored clone weights",
+                  "sib_opp_shared": "opposite allele, shared clone weights",
+                  "sib_mixed_mirror": "mixed alleles, mirrored clone weights"}
+
+
+def reader_name(name):
+    """The case as the report names it: simple_S2_s12003 -> "discrete, S = 2, seed 12003", hard_* -> "nested, ...",
+    sib_opp_shared_s18004 -> "sibling, opposite allele, shared clone weights, seed 18004"."""
+    m = re.fullmatch(r"(simple|hard)_S(\d+)_s(\d+)", name)
+    if m:
+        return "{c}, S = {k}, seed {s}".format(c={"simple": "discrete", "hard": "nested"}[m.group(1)], k=m.group(2), s=m.group(3))
+    m = re.fullmatch(r"(sib_\w+?)_s(\d+)", name)
+    if m and m.group(1) in SCENARIO_NAMES:
+        return "sibling, {d}, seed {s}".format(d=SCENARIO_NAMES[m.group(1)], s=m.group(2))
+    raise ValueError("no reader name for " + name)
+
+
 LONG_STEP = 5_000_000  # topology_compare: steps longer than this do not set the axis (drawn clipped)
 
 
@@ -189,10 +226,12 @@ def topology_compare(case, folder, work):
     for c in coral:
         rows.append(("CoRAL", c, "{n} → {p}\n{b:.1f} copies\n{k}".format(
             n=c.name, p=coral_pair.get(c.name, "no pair"), b=c.weight, k="cycle" if c.circular else "linear walk")))
+    if not coral:  # an answer with no cycle (walks dropped): an empty panel
+        rows.append(("CoRAL", None, "no cycle"))
     # The axis covers every step up to LONG_STEP. CoRAL's linear walks can hold background steps of tens of Mb, which
     # would stretch the axis until every block is a sliver; those are drawn clipped to the axis on their chromosome
     # (they still cover every drawn region they span), and the CoRAL heading says so.
-    every = [st for _, c, _ in rows for st in steps(c)]
+    every = [st for _, c, _ in rows if c is not None for st in steps(c)]
     short = [st for st in every if st.end - st.start + 1 <= LONG_STEP]
     covered = {st.chrom for st in short}
     regions = rp.axis_regions(short + [st for st in every if st.chrom not in covered])
@@ -202,6 +241,7 @@ def topology_compare(case, folder, work):
         lo, hi = span.get(chrom, (a, b))
         span[chrom] = (min(lo, a), max(hi, b))
     clipped = []
+    dropped = CORAL_VARIANT == "walks_dropped"
 
     def drawn(c):
         out = []
@@ -213,7 +253,7 @@ def topology_compare(case, folder, work):
             out.append(st)
         return out
 
-    heights = [max(2.1, 0.2 * len(steps(c))) for _, c, _ in rows]  # 2.1 in: room for the three-line rotated label
+    heights = [max(2.1, 0.2 * len(steps(c))) if c is not None else 1.0 for _, c, _ in rows]  # 2.1 in: room for the three-line rotated label
     gap = 0.5
     height = min(sum(heights) + 2.5 + 2 * gap, 60)
     fig = plt.figure(figsize=(15, height))
@@ -232,7 +272,15 @@ def topology_compare(case, folder, work):
             continue
         kind, c, label = rows[i]
         ax = fig.add_subplot(grid[g, 0], sharex=axes[0] if axes else None)
-        rp.draw_topology(ax, axis, drawn(c), c.circular, label)
+        if c is None:  # empty answer: an empty panel saying so
+            ax.text(0.5, 0.5, "CoRAL returned no cycle (empty answer: recall 0, precision undefined)", ha="center",
+                    va="center", fontsize=9, color=rp.INK_MUTED, transform=ax.transAxes)
+            ax.set_yticks([])
+            ax.set_ylabel(label, fontsize=8, color=rp.INK)
+            for side in ("top", "right", "left"):
+                ax.spines[side].set_visible(False)
+        else:
+            rp.draw_topology(ax, axis, drawn(c), c.circular, label)
         ax.set_xlim(axis.ch_coords[0], axis.chr_end)
         for boundary in axis.chr_boundaries:
             ax.axvline(boundary, color=rp.INK_MUTED, linewidth=0.8, zorder=0)
@@ -240,10 +288,12 @@ def topology_compare(case, folder, work):
         if kind not in first_of:
             first_of[kind] = ax
             ax.set_title({"truth": "truth (simulator)", "RCK MC": "RCK MC (strict species; haplotypes within phase blocks)",
-                          "CoRAL": "CoRAL (strict cycles; no alleles)"}[kind], loc="left", fontsize=9, color=rp.INK)
+                          "CoRAL": "CoRAL (strict cycles only, linear walks dropped; no alleles)" if dropped else
+                          "CoRAL (strict cycles; no alleles)"}[kind], loc="left", fontsize=9, color=rp.INK)
         if kind == "CoRAL" and clipped and "clipped" not in first_of["CoRAL"].get_title(loc="left"):
-            first_of["CoRAL"].set_title(first_of["CoRAL"].get_title(loc="left") + "; steps over {m} Mb (background in linear "
-                                        "walks) clipped to the axis".format(m=LONG_STEP // 1_000_000), loc="left", fontsize=9, color=rp.INK)
+            first_of["CoRAL"].set_title(first_of["CoRAL"].get_title(loc="left") + ("; steps over {m} Mb clipped to the axis"
+                                        if dropped else "; steps over {m} Mb (background in linear walks) clipped to the "
+                                        "axis").format(m=LONG_STEP // 1_000_000), loc="left", fontsize=9, color=rp.INK)
         axes.append(ax)
     axes[-1].tick_params(axis="x", labelbottom=True, bottom=True)
     rp.position_ticks(axes[-1], axis)
@@ -253,11 +303,13 @@ def topology_compare(case, folder, work):
                         Patch(facecolor=rp.HAP_COLORS["B"], label="haplotype B"),
                         Patch(facecolor="#9a9a9a", label="no allele (CoRAL)")],
                loc="lower center", bbox_to_anchor=(0.5, 0.0), ncol=3, fontsize=8, frameon=False)
-    fig.suptitle("{n}: truth vs RCK MC vs CoRAL, one row per step in walk order (reference-contiguous steps merged; → = the "
-                 "truth species each is paired with)".format(n=case["name"]), fontsize=10, color=rp.INK, x=0.02, y=1.0 - 0.1 / height,
-                 ha="left", va="top")
-    fig.savefig(os.path.join(folder, "topology_compare.png"), dpi=150)
+    fig.suptitle("{n}: truth vs RCK MC vs CoRAL{d}, one row per step in walk order (reference-contiguous steps merged; → = the "
+                 "truth species each is paired with)".format(n=reader_name(case["name"]) if dropped else case["name"],
+                                                             d=" (cycles only)" if dropped else ""),
+                 fontsize=10, color=rp.INK, x=0.02, y=1.0 - 0.1 / height, ha="left", va="top")
+    fig.savefig(os.path.join(folder, "topology_compare{s}.png".format(s=SUFFIX)), dpi=150)
     plt.close(fig)
+    return {"rck_mc": rck_pair, "coral": coral_pair, "n_coral": len(coral), "n_rck": len(rck), "clipped": sorted(set(clipped))}
 
 
 def _absolute_pages(case, work):
@@ -474,9 +526,26 @@ def score_lines(set_name, case):
 TOPO_MARK = "--- topology_compare.png (make_compare_plots.py --topology-case) ---"
 
 
-def topology_readme(set_name, case, folder):
+def variant_readme(set_name, case, folder, drawn):
+    """topology_compare_<variant>_README.txt: what the figure is, what was drawn, and the table rows."""
+    lines = ["{n} ({s}; in the report: {r}): topology_compare{x}.png (make_compare_plots.py --baseline-variant {v})".format(
+                 n=case["name"], s=set_name, r=reader_name(case["name"]), x=SUFFIX, v=CORAL_VARIANT), "",
+             "One genome axis; truth species, RCK MC strict species (haplotypes after the scorer's one A/B swap per phase "
+             "block), CoRAL strict cycles (coral:{v}: cycles only, linear walks dropped before scoring; decomposition-only). "
+             "-> = the table scorer's pairing (score_nolinear/aa_eval/aa_species_metrics.tsv for CoRAL). An empty answer is "
+             "drawn as an empty panel.".format(v=CORAL_VARIANT), "",
+             "drawn: RCK MC {a} species, pairs {p}; CoRAL {b} cycles, pairs {q}{c}".format(
+                 a=drawn["n_rck"], p=drawn["rck_mc"] or "none", b=drawn["n_coral"], q=drawn["coral"] or "none",
+                 c="; clipped " + ", ".join(drawn["clipped"]) if drawn["clipped"] else ""), ""] + score_lines(set_name, case)
+    with open(os.path.join(folder, "topology_compare{x}_README.txt".format(x=SUFFIX)), "w") as handle:
+        handle.write("\n".join(lines) + "\n")
+
+
+def topology_readme(set_name, case, folder, drawn=None):
     """Add (or replace) the topology_compare.png section of folder/README.txt: what it is and the case's RCK MC vs CoRAL
     scores from the benchmark table."""
+    if SUFFIX:  # walks dropped: its own README, the walks-kept README.txt is left as it is
+        return variant_readme(set_name, case, folder, drawn)
     path = os.path.join(folder, "README.txt")
     text = open(path).read() if os.path.exists(path) else ""
     text = text.split("\n" + TOPO_MARK)[0].rstrip("\n")
@@ -671,9 +740,15 @@ def main():
                    help="--pages for any case into FOLDER (e.g. the numbered topology_plots/ folders)")
     p.add_argument("--topology-index", action="store_true", help="write the topology_compare.png section of "
                    "topology_plots/README.md (numbered folders; scores from the tables)")
+    p.add_argument("--baseline-variant", choices=["walks_kept", "walks_dropped"], default="walks_kept",
+                   help="CoRAL scoring variant drawn (default walks_kept: the existing figures). walks_dropped writes "
+                   "topology_compare_walks_dropped.png (+ _README.txt) with the report's wording; only with --topology-case")
     a = p.parse_args()
     import logging
     logging.disable(logging.INFO)
+    set_variant(a.baseline_variant)
+    if a.baseline_variant != "walks_kept" and not a.topology_case:
+        p.error("--baseline-variant walks_dropped is only implemented with --topology-case")
     if a.topology_index:
         topology_index()
         return 0
@@ -684,11 +759,11 @@ def main():
         os.makedirs(folder, exist_ok=True)
         work = tempfile.mkdtemp(prefix="compare_")
         try:
-            topology_compare(case, folder, work)
+            drawn = topology_compare(case, folder, work)
         finally:
             shutil.rmtree(work, ignore_errors=True)
-        topology_readme(set_name, case, folder)
-        print("{n}: topology_compare.png and README.txt section -> {f}".format(n=name, f=folder))
+        topology_readme(set_name, case, folder, drawn)
+        print("{n}: topology_compare{x}.png and its README -> {f}; drawn {d}".format(n=name, x=SUFFIX, f=folder, d=drawn))
         return 0
     if a.pages_case:
         return pages_case(*a.pages_case)

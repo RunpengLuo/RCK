@@ -18,6 +18,10 @@ edited); draw_topology and position_ticks (rck.ecdna.plot) are copied here with 
 not fit in 8.5 in at the minimum row height (MIN_ROW), the script says so and reports the height needed instead of
 shrinking the fonts.
 
+--baseline-variant walks_dropped (2026-11-28, IW report): CoRAL and CE scored on their cycles only (coral:walks_dropped,
+ce:walks_dropped); writes topology_compare_ce_2col_walks_dropped.{pdf,png} + _README.txt next to the walks-kept files,
+which are left as they are. A method with no cycle gets a "no cycle" line instead of walks.
+
 Writes topology_plots/compare_ce/<case>/: topology_compare_ce_2col.pdf (vector), topology_compare_ce_2col.png
 (300 dpi), topology_compare_ce_2col_README.txt. Existing files there are not touched. Run folders are only read; no
 Gurobi; well under a minute per case.
@@ -115,6 +119,8 @@ def load(case):
         rows.append(("RCK MC", c, ["{n} → {p}, {b:.1f} copies".format(n=c.name, p=pairs["RCK MC"].get(c.name, "no pair"), b=c.weight),
                                    "psi " + psi]))
     for label, _, _ in mce.BLIND:
+        if not blind[label]:
+            print("{n}: {l} has no cycle; drawn as an empty panel".format(n=case["name"], l=label))
         for c in blind[label]:
             rows.append((label, c, ["{n} → {p}, {b:.1f} copies".format(n=c.name, p=pairs[label].get(c.name, "no pair"), b=c.weight),
                                     "cycle" if c.circular else "linear walk"]))
@@ -254,6 +260,10 @@ def build(case, rows, work, out_stem):
             fig.text(x0 - LEFT + 0.02, y, TITLES[kind], ha="left", va="top", fontsize=FS_TITLE, fontweight="bold",
                      color=rp.INK, transform=fig.dpi_scale_trans)
             y -= TITLE_H
+            if not any(r[0] == kind for r in rows):  # empty answer: an empty panel
+                fig.text(x0, y, "no cycle (empty answer)", ha="left", va="top", fontsize=FS_LABEL, color=rp.INK_MUTED,
+                         transform=fig.dpi_scale_trans)
+                y -= LABEL_LINE_H + WALK_GAP
             for i, (k, c, _) in enumerate(rows):
                 if k != kind:
                     continue
@@ -271,7 +281,7 @@ def build(case, rows, work, out_stem):
                 ax.tick_params(axis="x", labelbottom=False, bottom=False)
                 y -= WALK_GAP
         last_ax.append(ax)
-    for ax in last_ax:  # x-axis under each column (same scale)
+    for ax in [a for a in last_ax if a is not None]:  # x-axis under each column (same scale)
         ax.tick_params(axis="x", labelbottom=True, bottom=True)
         position_ticks(ax, axis)
         mcp.thin_ticks(ax, axis, min_gap=0.08)
@@ -318,6 +328,8 @@ def readme(set_name, case, folder, rows, pairs, clipped, layout):
     w, h = layout["size_in"]
     lines = ["{n} ({s}): two-column print-size topology comparison (make_compare_plots_ce_2col.py, 2026-11-26)".format(
                  n=case["name"], s=set_name), "",
+             "baseline variant: coral:{cv}, ce:{ev}{x}".format(cv=mcp.CORAL_VARIANT, ev=mce.CE_VARIANT, x=
+                 " (cycles only: linear walks dropped before scoring and drawing)" if mce.CE_VARIANT == "walks_dropped" else ""), "",
              "{st}.pdf (vector) / {st}.png (300 dpi): the walks of topology_compare_ce.png (same data, pairing and "
              "drawing; see README.txt) re-laid out for a printed page.".format(st=STEM), "",
              "layout: two columns sharing one genome x-axis (same regions and scale) and one row height "
@@ -340,7 +352,7 @@ def readme(set_name, case, folder, rows, pairs, clipped, layout):
         lines.append("steps over {m} Mb clipped to the axis: {c}".format(m=mcp.LONG_STEP // 1_000_000, c="; ".join(
             "{k} {v}".format(k=k, v=", ".join(v)) for k, v in clipped.items())))
     lines += ["", "inputs (read only):"] + ["  {w}: {p}".format(w=w_, p=p) for w_, p in mce.inputs(case)]
-    with open(os.path.join(folder, STEM + "_README.txt"), "w") as handle:
+    with open(os.path.join(folder, STEM + mcp.SUFFIX + "_README.txt"), "w") as handle:
         handle.write("\n".join(lines) + "\n")
 
 
@@ -352,7 +364,7 @@ def run(set_name, name):
     rows, pairs = load(case)
     work = tempfile.mkdtemp(prefix="compare_ce_2col_")
     try:
-        size, layout, clipped = build(case, rows, work, os.path.join(folder, STEM))
+        size, layout, clipped = build(case, rows, work, os.path.join(folder, STEM + mcp.SUFFIX))
     finally:
         shutil.rmtree(work, ignore_errors=True)
     readme(set_name, case, folder, rows, pairs, clipped, layout)
@@ -367,9 +379,13 @@ def run(set_name, name):
 def main():
     p = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     p.add_argument("--case", nargs=2, metavar=("SET", "CASE"), help="one case (default: make_compare_plots_ce.CASES)")
+    p.add_argument("--baseline-variant", choices=["walks_kept", "walks_dropped"], default="walks_kept",
+                   help="CoRAL / CE scoring variant (default walks_kept: the existing figures); walks_dropped writes "
+                   + STEM + "_walks_dropped.*")
     a = p.parse_args()
     import logging
     logging.disable(logging.INFO)
+    mce.set_variant(a.baseline_variant)
     for set_name, name in ([tuple(a.case)] if a.case else mce.CASES):
         run(set_name, name)
     return 0

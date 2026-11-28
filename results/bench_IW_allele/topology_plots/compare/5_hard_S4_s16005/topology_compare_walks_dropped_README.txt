@@ -1,0 +1,10 @@
+hard_S4_s16005 (iw_intpsi; in the report: nested, S = 4, seed 16005): topology_compare_walks_dropped.png (make_compare_plots.py --baseline-variant walks_dropped)
+
+One genome axis; truth species, RCK MC strict species (haplotypes after the scorer's one A/B swap per phase block), CoRAL strict cycles (coral:walks_dropped: cycles only, linear walks dropped before scoring; decomposition-only). -> = the table scorer's pairing (score_nolinear/aa_eval/aa_species_metrics.tsv for CoRAL). An empty answer is drawn as an empty panel.
+
+drawn: RCK MC 4 species, pairs {'ec4': 'ecdna1', 'ec1': 'ecdna2', 'ec2': 'ecdna3', 'ec3': 'ecdna4'}; CoRAL 1 cycles, pairs {'cycle1': 'ecdna2'}
+
+scores (../bench_IW/bench_iw_intpsi_table.tsv; phased = within phase blocks, RCK MC only):
+                  method  n_truth  n_strict  n_missed  n_false  blind_exact_cycles  phased_exact_cycles  blind_jseg_best_mean  blind_jadj_best_mean  cn_recall  cn_precision  proportion_tv
+                  RCK MC  4.00  4.00  0.00  0.00  3.00  3.00  1.00  0.90  1.00  1.00  0.00
+                   CoRAL  4.00  1.00  3.00  0.00  1.00  -  0.50  0.25  0.66  1.00  0.40

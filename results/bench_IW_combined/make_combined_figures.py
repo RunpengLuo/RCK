@@ -23,8 +23,18 @@ Writes here:
     figures/fig9_*, table3.*           as bench_IW_allele/make_rck_style_figures.py
     figures/figure_data/*.tsv
 
-    python make_combined_figures.py
+    python make_combined_figures.py                                   # CoRAL / CE with linear walks kept
+    python make_combined_figures.py --baseline-variant walks_dropped  # ... dropped -> figures_walks_dropped/
+
+With --baseline-variant walks_dropped it also redraws ../bench_IW/make_vs_figures.py's vs_summary and
+vs_per_case (species copies per cell). Those need each cycle's absolute weight w_c, which the collected
+tables do not store. Dropping linear walks removes walks but does not change any cycle's weight, so w_c of
+every cycle in the dropped strict answer is (its dropped proportion) x (the dropped answer's total weight),
+and that total is fixed per case by any cycle whose weight ../bench_IW/figures_vs/figure_data/vs_pairs.tsv
+(walks kept, read from the runs) already holds. The script checks that all such cycles of a case give the
+same total (to 1e-6) and stops otherwise; a case with no cycle in its dropped answer has every species missed.
 """
+import argparse
 import os
 import sys
 
@@ -54,7 +64,7 @@ mf.CLASS_LABEL = {"simple": "discrete", "hard": "nested", "sibling": "sibling"}
 mf.MARKER = {"simple": "o", "hard": "^", "sibling": "D"}  # not "s": legends use squares for fill
 SORT_CATS = ["sibling", "hard", "simple"]  # Fig. 6b sorts class descending
 
-OUT = os.path.join(HERE, "figures")
+OUT = os.path.join(HERE, "figures")  # set in main() by --baseline-variant
 
 
 def as_classes(df):
@@ -379,30 +389,79 @@ def fig9(t, truth, out):
     ns["fig9"](t, truth, out)
 
 
+def vs_pairs_dropped(props):
+    """vs_pairs.tsv rows for CoRAL / CE with linear walks dropped (see the module docstring)."""
+    kept = pd.read_csv(os.path.join(IW, "figures_vs", "figure_data", "vs_pairs.tsv"), sep="\t")
+    known = kept.dropna(subset=["inferred_v"]).groupby(["case", "method", "inferred"]).inferred_v.first()
+    meta = kept.drop_duplicates("case").set_index("case")[["set", "scenario"]]
+    truth_v = kept.drop_duplicates(["case", "truth"]).set_index(["case", "truth"]).truth_v
+    p = props[(props["set"] == "strict") & props["truth"].notna()]
+    rows = [kept[kept.method == "rck_mc"]]
+    for m in ("coral", "ce"):
+        variant = m + ":walks_dropped"
+        d = p[p.method_variant == variant]
+        for case in meta.index:
+            g = d[d.case == case]
+            assert len(g) == (kept[(kept.case == case) & (kept.method == m)]).shape[0], (case, m)
+            matched = g[g.inferred.notna() & (g.inferred != "")]
+            scale = [known[(case, m, r.inferred)] / r.inferred_proportion for r in matched.itertuples()
+                     if (case, m, r.inferred) in known.index]
+            if len(matched):
+                assert scale, "no known cycle weight for {} {}".format(case, m)
+                assert np.ptp(scale) <= 1e-6 * max(scale), (case, m, scale)
+            for r in g.itertuples():
+                hit = isinstance(r.inferred, str) and r.inferred != ""
+                phi = truth_v[(case, r.truth)]
+                assert abs(phi / truth_v[case].sum() - r.truth_proportion) < 1e-9, (case, r.truth)
+                wc = r.inferred_proportion * scale[0] if hit else np.nan
+                rows.append(pd.DataFrame([{
+                    "set": meta.loc[case, "set"], "case": case, "scenario": meta.loc[case, "scenario"],
+                    "method": m, "method_variant": variant, "truth": r.truth,
+                    "inferred": r.inferred if hit else "", "truth_v": phi, "inferred_v": wc,
+                    "rel_err": abs(wc - phi) / phi if hit else np.nan, "truth_proportion": r.truth_proportion,
+                    "inferred_proportion": r.inferred_proportion if hit else np.nan,
+                    "jaccard_blind": r.jaccard_blind if hit else np.nan}]))
+    return pd.concat(rows, ignore_index=True)
+
+
+def vs_figures(props, out):
+    import make_vs_figures as mvf
+    d = vs_pairs_dropped(props)
+    mvf.summary_figure(d, out)
+    mvf.per_case_figure(d, out)
+    d.to_csv(os.path.join(out, "figure_data", "vs_pairs.tsv"), sep="\t", index=False)
+
+
 def main():
+    global OUT
+    ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    ap.add_argument("--baseline-variant", choices=["walks_kept", "walks_dropped"], default="walks_kept")
+    bv = ap.parse_args().baseline_variant
+    if bv == "walks_dropped":
+        OUT = os.path.join(HERE, "figures_walks_dropped")
     os.makedirs(os.path.join(OUT, "figure_data"), exist_ok=True)
     t_all, props, a_all, segs, r_all = combine_tables()
 
     # Figs. 2-6 and Table 1
     t_path = os.path.join(HERE, "combined_table.tsv")
-    t, main_df, n_empty = mf.load(t_path, "walks_kept")
+    t, main_df, n_empty = mf.load(t_path, bv)
     t, main_df = as_classes(t), as_classes(main_df)
     fig2(main_df, OUT)
     fig3(main_df, OUT)
     mf.fig4(main_df, OUT)
-    mf.fig5(main_df, props, "walks_kept", OUT)
+    mf.fig5(main_df, props, bv, OUT)
     fig6(main_df, OUT)
     mf.table1(t, OUT)
 
     # Figs. 7-8 and Table 2
-    a = allele_load(a_all)("walks_kept")
+    a = allele_load(a_all)(bv)
     maf.within_block_tables = within_block_local(segs)
     maf.fig7(a, OUT)
     fig8(a, OUT)
     table2_truth(t_all)(a, OUT)
 
     # Fig. 9 and Table 3
-    r, truth = rck_style_load(r_all)("walks_kept")
+    r, truth = rck_style_load(r_all)(bv)
     fig9(r, truth, OUT)
     mrs.table3(r, truth, OUT)
     # the imported writers title their markdown for bench_IW_intpsi; retitle for this benchmark
@@ -418,6 +477,9 @@ def main():
             text = text.replace(a, b)
         with open(path, "w") as handle:
             handle.write(text)
+    if bv == "walks_dropped":
+        vs_figures(props, OUT)
+    print("baselines: linear walks {}".format(bv.split("_")[1]))
     print("combined benchmark: {} cases ({}); {} runs with no cycles counted as 0 -> {}".format(
         t_all.name.nunique(), t_all.drop_duplicates("name")["class"].value_counts().to_dict(), n_empty, OUT))
 

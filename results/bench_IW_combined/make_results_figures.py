@@ -162,6 +162,166 @@ def fig_5_1():
     pd.DataFrame(rows).to_csv(os.path.join(OUT, "figure_data", "fig_5_1_c_means.tsv"), sep="\t", index=False)
 
 
+TOPO = os.path.join(HERE, "..", "bench_IW_allele", "topology_plots", "compare_ce")
+
+
+def _structure_panels(fig, rect, main, fs=6):
+    """Structure vs S: rows J_seg / J_adj (blind), one column per class, inside rect (figure fraction)."""
+    x0, y0, w, h = rect
+    Ss = {c: sorted(main[main["class"] == c].S.unique()) for c in CLASSES}
+    widths = [len(Ss[c]) + 0.6 for c in CLASSES]
+    gs = fig.add_gridspec(2, 3, left=x0, right=x0 + w, bottom=y0, top=y0 + h, width_ratios=widths,
+                          hspace=0.28, wspace=0.12)
+    off = {m: (k - 1) * 0.12 for k, m in enumerate(mf.METHODS)}
+    axes = []
+    for r, (col, lab) in enumerate([("blind_jseg_best_mean", "$J_{\\mathrm{seg}}$"),
+                                    ("blind_jadj_best_mean", "$J_{\\mathrm{adj}}$")]):
+        for k, c in enumerate(CLASSES):
+            ax = fig.add_subplot(gs[r, k])
+            axes.append(ax)
+            for m in mf.METHODS:
+                d = main[(main.m == m) & (main["class"] == c)]
+                g = d.groupby("S")[col].mean().reindex(Ss[c])
+                xs = np.arange(len(Ss[c])) + off[m]
+                ax.scatter(np.concatenate([[x] * int((d.S == s).sum()) for x, s in zip(xs, Ss[c])]),
+                           np.concatenate([d[d.S == s][col].values for s in Ss[c]]),
+                           s=4, color=mf.COLOR[m], alpha=0.45, linewidths=0, zorder=2)
+                ax.plot(xs, g.values, color=mf.COLOR[m], marker="o", markersize=3, lw=1.2,
+                        markeredgecolor="white", markeredgewidth=0.5, zorder=3, label=mf.LABEL[m])
+            ax.set_xticks(range(len(Ss[c])))
+            ax.set_xticklabels([str(int(s)) for s in Ss[c]] if r == 1 else [], fontsize=fs)
+            ax.set_xlim(-0.55, len(Ss[c]) - 0.45)
+            ax.set_ylim(-0.03, 1.05)
+            ax.set_yticks([0, 0.5, 1])
+            ax.tick_params(labelsize=fs, length=2, pad=1)
+            if k == 0:
+                ax.set_ylabel(lab, fontsize=fs + 1, labelpad=1)
+            else:
+                ax.set_yticklabels([])
+            if r == 0:
+                ax.set_title(mf.CLASS_LABEL[c], fontsize=fs + 1, pad=2, color=mf.INK)
+            if r == 1 and k == 1:
+                ax.set_xlabel("species per case ($S$)", fontsize=fs, labelpad=1)
+    axes[0].legend(loc="lower left", frameon=False, fontsize=fs - 0.5, handlelength=1.2, borderaxespad=0.1,
+                   handletextpad=0.3, labelspacing=0.2)
+    return axes
+
+
+def fig_5_2():
+    """(a) structure vs S; (b) nested topology s15001 (cluster render); (c) phased vs blind J_seg;
+    (d) missed + false species, absolute vs within phase blocks. a, c, d use the topology's white space."""
+    _, main, _ = mf.load(os.path.join(HERE, "combined_table.tsv"), "walks_dropped")
+    main = mcf.as_classes(main)
+    rck = main[main.m == "rck_mc"].copy()
+    img = plt.imread(os.path.join(TOPO, "hard_S2_s15001", "topology_compare_ce_2col_walks_dropped.png"))
+    ih, iw = img.shape[:2]
+
+    W, scale, top_m, bot_m = 6.5, 0.8, 0.22, 0.08
+    tw, th = 6.5 * scale, 8.5 * scale
+    H = th + top_m + bot_m
+    fig = plt.figure(figsize=(W, H))
+    L = W - tw - 0.06                                   # topology left edge (in)
+    fx = lambda x: x / W
+    fy = lambda y: y / H
+    ax_b = fig.add_axes([fx(L), fy(bot_m), fx(tw), fy(th)])
+    ax_b.imshow(img, interpolation="lanczos")
+    ax_b.axis("off")
+    # white space below the RCK MC column, measured on the image (pixels -> inches): the left
+    # column ends at row 1401, the right column starts at x = 1016, the legend spans x 487-1523 and
+    # rows 2400-2531
+    px = lambda x: L + x / iw * tw
+    py = lambda y: bot_m + (1 - y / ih) * th
+    free_r, free_top, free_bot, leg_l = px(940), py(1418), py(2392), px(470)
+    strip_r = L - 0.06
+    g = 0.04
+    split = free_bot + 0.92
+    # (c) phased vs blind J_seg, in the left strip
+    ax_c = fig.add_axes([fx(0.42), fy(H - top_m - 1.45), fx(strip_r - 0.55), fy(strip_r - 0.55) * W / H])
+    ax_c.plot([0, 1], [0, 1], color=mf.MUTED, lw=0.7, ls="--", zorder=1)
+    for cl in CLASSES:
+        q = rck[rck["class"] == cl]
+        ax_c.scatter(q.blind_jseg_best_mean, q.phased_jseg_best_mean, s=10, marker=mf.MARKER[cl],
+                     color=mf.COLOR["rck_mc"], edgecolors="white", linewidths=0.4, zorder=3)
+    ax_c.set_xlim(0.6, 1.02)
+    ax_c.set_ylim(0.6, 1.02)
+    ax_c.set_xticks([0.6, 0.8, 1.0])
+    ax_c.set_yticks([0.6, 0.8, 1.0])
+    ax_c.tick_params(labelsize=5.5, length=2, pad=1)
+    ax_c.set_xlabel("$J_{\\mathrm{seg}}$, blind", fontsize=6, labelpad=1)
+    ax_c.set_ylabel("$J_{\\mathrm{seg}}$, phased", fontsize=6, labelpad=1)
+    n11 = int(((rck.blind_jseg_best_mean > 0.999) & (rck.phased_jseg_best_mean > 0.999)).sum())
+    ax_c.set_title("RCK MC: {} of {}\ncases at (1, 1)".format(n11, len(rck)), fontsize=6, pad=2, color=mf.INK)
+
+    # class legend in the strip, under (c)
+    handles = [Line2D([], [], marker=mf.MARKER[cl], linestyle="", markersize=4, markerfacecolor="white",
+                      markeredgecolor=mf.INK2, label=mf.CLASS_LABEL[cl]) for cl in CLASSES]
+    leg = fig.legend(handles=handles, loc="upper left", bbox_to_anchor=(fx(0.08), fy(H - top_m - 1.95)),
+                     frameon=False, fontsize=6, handletextpad=0.3, labelspacing=0.3, title="class",
+                     title_fontsize=6)
+
+    # (a) structure vs S, top of the white space
+    a_bot, a_top = split + 0.36, free_top - 0.24
+    axes_a = _structure_panels(fig, (fx(0.42), fy(a_bot), fx(free_r - 0.5), fy(a_top - a_bot)), main)
+
+    # (d) missed + false species, absolute vs within blocks, bottom of the white space
+    ax_d = fig.add_axes([fx(0.42), fy(free_bot + 0.27), fx(free_r - 0.5), fy(split - free_bot - 0.56)])
+    rck["errors_within"] = rck.n_missed + rck.n_false
+    rck["errors_absolute"] = rck.n_missed_absolute + rck.n_false_absolute
+    s = rck.sort_values(["class", "S", "name"], ascending=[False, True, True])
+    x = np.arange(len(s))
+    for xi, a, wv in zip(x, s.errors_absolute, s.errors_within):
+        if a != wv:
+            ax_d.plot([xi, xi], [wv, a], color=mf.MUTED, lw=0.7, zorder=1)
+    ax_d.scatter(x, s.errors_absolute, s=8, facecolors="white", edgecolors=mf.COLOR["rck_mc"], linewidths=0.8,
+                 zorder=3, label="absolute A/B")
+    ax_d.scatter(x, s.errors_within, s=8, color=mf.COLOR["rck_mc"], edgecolors="white", linewidths=0.3, zorder=4,
+                 label="within phase blocks")
+    groups = list(zip(s["class"], s.S))
+    centers, names = [], []
+    for grp in dict.fromkeys(groups):
+        idx = [i for i, hh in enumerate(groups) if hh == grp]
+        centers.append(np.mean(idx))
+        names.append("{}\n{}".format({"simple": "disc.", "hard": "nest.", "sibling": "sib."}[grp[0]], int(grp[1])))
+        if idx[0] > 0:
+            ax_d.axvline(idx[0] - 0.5, color=mf.GRID, lw=0.8, zorder=0)
+    ax_d.set_xticks(centers)
+    ax_d.set_xticklabels(names, fontsize=5)
+    ax_d.tick_params(axis="x", length=0, pad=1)
+    ax_d.tick_params(axis="y", labelsize=5.5, length=2, pad=1)
+    ax_d.set_yticks([0, 3, 6])
+    ax_d.grid(axis="x", visible=False)
+    ax_d.set_ylabel("missed +\nfalse", fontsize=6, labelpad=1)
+    ax_d.legend(loc="lower left", bbox_to_anchor=(0, 1.0), ncol=2, frameon=False, fontsize=5.5, borderaxespad=0.1,
+                handletextpad=0.2, columnspacing=0.8)
+
+    # letters
+    lt = dict(fontsize=10, fontweight="bold", color=mf.INK, ha="left", va="top")
+    t_a = fig.text(fx(0.1), fy(free_top - 0.04), "a", **lt)
+    t_b = fig.text(fx(L + 0.03), fy(H - 0.04), "b", **lt)
+    t_c = fig.text(fx(0.1), fy(H - 0.04), "c", **lt)
+    t_d = fig.text(fx(0.1), fy(split - 0.04), "d", **lt)
+
+    # boxes: c-strip, a, d, the L-shaped b, and the outer frame
+    from matplotlib.patches import Rectangle, Polygon
+    ec = dict(fill=False, lw=0.8, ec=mf.MUTED, zorder=10, transform=fig.transFigure)
+    R = lambda x0, y0, x1, y1: fig.add_artist(Rectangle((fx(x0), fy(y0)), fx(x1 - x0), fy(y1 - y0), **ec))
+    R(g, free_top + g / 2, strip_r, H - g)                    # c
+    R(g, split + g / 2, free_r + g / 2, free_top - g / 2)      # a
+    R(g, free_bot + g / 2, free_r + g / 2, split - g / 2)      # d
+    fig.add_artist(Polygon([(fx(strip_r + g), fy(H - g)), (fx(W - g), fy(H - g)), (fx(W - g), fy(bot_m - 0.02)),
+                            (fx(leg_l), fy(bot_m - 0.02)), (fx(leg_l), fy(free_bot)),
+                            (fx(free_r + g), fy(free_bot)), (fx(free_r + g), fy(free_top + g / 2)),
+                            (fx(strip_r + g), fy(free_top + g / 2))], closed=True, **ec))   # b
+    fig.add_artist(Rectangle((0.004, 0.004), 0.992, 0.992, transform=fig.transFigure, fill=False, lw=1.0,
+                             ec=mf.INK2, zorder=10))
+    for ext in ("pdf", "png"):
+        fig.savefig(os.path.join(OUT, "fig_5_2." + ext), dpi=300)
+    plt.close(fig)
+
+
 if __name__ == "__main__":
-    fig_5_1()
-    print("wrote", os.path.join(OUT, "fig_5_1.pdf"))
+    import sys as _s
+    which = _s.argv[1:] or ["fig_5_1", "fig_5_2"]
+    for name in which:
+        globals()[name]()
+        print("wrote", os.path.join(OUT, name + ".pdf"))

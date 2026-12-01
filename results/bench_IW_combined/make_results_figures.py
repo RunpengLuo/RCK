@@ -55,8 +55,8 @@ def box_panels(fig, groups, pad=0.010, outer_pad=0.006, gap=0.012):
                          for a in artists])
         (x0, y0), (x1, y1) = inv.transform([[bb.x0, bb.y0], [bb.x1, bb.y1]])
         boxes.append([x0 - pad, y0 - pad, x1 + pad, y1 + pad])
-    left = min(b[0] for b in boxes)
-    right = max(b[2] for b in boxes)
+    left = max(min(b[0] for b in boxes), outer_pad + 0.008)
+    right = min(max(b[2] for b in boxes), 1 - outer_pad - 0.008)
     for k, (x0, y0, x1, y1) in enumerate(boxes):
         if k + 1 < len(boxes):  # keep a gap to the box below
             y0 = max(y0, boxes[k + 1][3] + gap / 2)
@@ -443,6 +443,116 @@ def fig_5_2_v2():
                              ec=mf.INK2, zorder=10))
     for ext in ("pdf", "png"):
         fig.savefig(os.path.join(OUT, "fig_5_2_v2." + ext), dpi=300)
+    plt.close(fig)
+
+
+def fig_5_3():
+    """(a) allele-specific ecDNA CN recall and (b) phased J_adj, own haplotypes vs post-hoc phasing,
+    single-allele cases (left) and cases with both alleles amplified (right); (c) true vs inferred
+    ecDNA copies per allele and segment, per method."""
+    maf = mcf.maf
+    from matplotlib.patches import Rectangle
+    a_all = pd.read_csv(os.path.join(HERE, "combined_allele_table.tsv"), sep="\t")
+    a = mcf.allele_load(a_all)("walks_dropped")
+    long = pd.read_csv(os.path.join(OUT, "figure_data", "fig8_allele_cn.tsv"), sep="\t")
+    cols = maf.columns()
+    groups = maf.GROUPS
+    metrics = [("as_cn_recall_block", "allele-specific\nCN recall"), ("phased_jadj_best_mean_block", "phased $J_{\\mathrm{adj}}$")]
+
+    fig = plt.figure(figsize=(6.5, 6.6))
+    gs_ab = fig.add_gridspec(2, 2, left=0.12, right=0.965, top=0.89, bottom=0.45, hspace=0.95, wspace=0.07)
+    gs_c = fig.add_gridspec(1, 3, left=0.12, right=0.965, top=0.29, bottom=0.1, wspace=0.12)
+    rows_axes = [[], []]
+    extra = [[], []]
+    for i, (metric, ylabel) in enumerate(metrics):
+        for j, (g, title) in enumerate(groups):
+            ax = fig.add_subplot(gs_ab[i, j])
+            rows_axes[i].append(ax)
+            n = a[a.group == g]["name"].nunique()
+            for x, (m, ph) in enumerate(cols):
+                d = a[(a.group == g) & (a.m == m) & (a.phasing == ph)]
+                xs = x + mf.jitter(len(d), seed=x)
+                for cl in CLASSES:
+                    sel = d["class"].values == cl
+                    if ph == "native":
+                        ax.scatter(xs[sel], d[metric].values[sel], s=14, marker=mf.MARKER[cl], color=mf.COLOR[m],
+                                   edgecolors="white", linewidths=0.5, alpha=0.9, zorder=3)
+                    else:
+                        ax.scatter(xs[sel], d[metric].values[sel], s=13, marker=mf.MARKER[cl], facecolors="white",
+                                   edgecolors=mf.COLOR[m], linewidths=0.8, zorder=3)
+                mf.mean_bar(ax, x, d[metric].values)
+            ax.set_xticks(range(len(cols)))
+            ax.set_xticklabels([maf.PHASE_LABEL[ph] for _, ph in cols], fontsize=6, rotation=35, ha="right",
+                               rotation_mode="anchor")
+            ax.set_ylim(-0.03, 1.05)
+            ax.tick_params(axis="y", labelsize=6.5)
+            ax.grid(axis="x", visible=False)
+            starts = {}
+            for x, (m, _) in enumerate(cols):
+                starts.setdefault(m, []).append(x)
+            for m, xs_ in list(starts.items())[1:]:
+                ax.axvline(xs_[0] - 0.5, color=mf.GRID, lw=0.8, zorder=1)
+            for m, xs_ in starts.items():
+                extra[i].append(ax.text(np.mean(xs_), -0.33, mf.SHORT[m], transform=ax.get_xaxis_transform(),
+                                        ha="center", va="top", fontsize=6.5, color=mf.INK))
+            if j == 0:
+                ax.set_ylabel(ylabel, fontsize=7)
+            else:
+                ax.set_yticklabels([])
+            ax.set_title("{} (n = {})".format(title, n), fontsize=7.5, color=mf.INK, pad=3)
+
+    # (c) true vs inferred copies per allele and segment
+    phasing_of = {"rck_mc": "native", "coral": "baf_major", "ce": "baf_major"}
+    lim = max(long.truth.max(), long.inferred.max()) * 1.15
+    axes_c = []
+    for k, m in enumerate(mf.METHODS):
+        ax = fig.add_subplot(gs_c[0, k])
+        axes_c.append(ax)
+        d = long[long.m == m]
+        for mixed, face in ((False, mf.COLOR[m]), (True, "white")):
+            s_ = d[d.mixed_base == mixed]
+            ax.scatter(s_.truth, s_.inferred, s=7, facecolors=face, edgecolors=mf.COLOR[m], linewidths=0.6,
+                       alpha=0.85, zorder=3 if mixed else 2)
+        ax.plot([0, lim], [0, lim], color=mf.MUTED, lw=0.7, ls="--", zorder=1)
+        ax.set_xscale("symlog", linthresh=2)
+        ax.set_yscale("symlog", linthresh=2)
+        ax.set_xlim(-0.2, lim)
+        ax.set_ylim(-0.2, lim)
+        for f in (ax.set_xticks, ax.set_yticks):
+            f([0, 1, 10, 100])
+        ax.set_xticklabels(["0", "1", "10", "100"], fontsize=6.5)
+        ax.set_yticklabels(["0", "1", "10", "100"] if k == 0 else [], fontsize=6.5)
+        rec = a[(a.m == m) & (a.phasing == phasing_of[m]) & (a.group == "mixed")]
+        ax.set_title("{} ({})\nrecall {:.2f}, BAF error {:.2f}".format(
+            mf.SHORT[m], maf.PHASE_LABEL[phasing_of[m]], rec.as_cn_recall_block.mean(), rec.baf_mae_block.mean()),
+            fontsize=6.5, color=mf.INK, pad=3)
+        ax.set_xlabel("true copies (allele)", fontsize=6.5)
+        if k == 0:
+            ax.set_ylabel("inferred copies", fontsize=7)
+
+    # legends: (a, b) at the top; (c) under its panels
+    h1 = [Line2D([], [], marker="s", linestyle="", markersize=5, color=mf.INK2, label="filled: own haplotypes"),
+          Line2D([], [], marker="s", linestyle="", markersize=5, markerfacecolor="white", markeredgecolor=mf.INK2,
+                 label="open: post-hoc phasing")]
+    h1 += [Line2D([], [], marker=mf.MARKER[cl], linestyle="", markersize=5, markerfacecolor="white",
+                  markeredgecolor=mf.INK2, label=mf.CLASS_LABEL[cl]) for cl in CLASSES]
+    h1 += [Line2D([], [], color=mf.INK, lw=1.5, label="mean")]
+    fig.legend(handles=h1, loc="upper center", bbox_to_anchor=(0.54, 0.99), ncol=6, frameon=False, fontsize=6.3,
+               handletextpad=0.3, columnspacing=1.0)
+    h2 = [Line2D([], [], marker="o", linestyle="", markersize=4, color=mf.INK2, label="one allele amplified"),
+          Line2D([], [], marker="o", linestyle="", markersize=4, markerfacecolor="white", markeredgecolor=mf.INK2,
+                 label="both alleles amplified"),
+          Line2D([], [], color=mf.MUTED, lw=0.7, ls="--", label="y = x")]
+    fig.legend(handles=h2, loc="lower center", bbox_to_anchor=(0.54, 0.012), ncol=3, frameon=False, fontsize=6.3,
+               handletextpad=0.3, columnspacing=1.2)
+
+    letters = {}
+    for key, ax in (("a", rows_axes[0][0]), ("b", rows_axes[1][0]), ("c", axes_c[0])):
+        letters[key] = panel_letter(fig, ax, key, dx=-0.06, dy=0.03)
+    box_panels(fig, [rows_axes[0] + extra[0] + [letters["a"]], rows_axes[1] + extra[1] + [letters["b"]],
+                     axes_c + [letters["c"]]])
+    for ext in ("pdf", "png"):
+        fig.savefig(os.path.join(OUT, "fig_5_3." + ext), dpi=300)
     plt.close(fig)
 
 

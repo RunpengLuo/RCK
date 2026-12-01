@@ -165,7 +165,7 @@ def fig_5_1():
 TOPO = os.path.join(HERE, "..", "bench_IW_allele", "topology_plots", "compare_ce")
 
 
-def _structure_panels(fig, rect, main, fs=6):
+def _structure_panels(fig, rect, main, fs=6, legend=True):
     """Structure vs S: rows J_seg / J_adj (blind), one column per class, inside rect (figure fraction)."""
     x0, y0, w, h = rect
     Ss = {c: sorted(main[main["class"] == c].S.unique()) for c in CLASSES}
@@ -202,8 +202,9 @@ def _structure_panels(fig, rect, main, fs=6):
                 ax.set_title(mf.CLASS_LABEL[c], fontsize=fs + 1, pad=2, color=mf.INK)
             if r == 1 and k == 1:
                 ax.set_xlabel("species per case ($S$)", fontsize=fs, labelpad=1)
-    axes[0].legend(loc="lower left", frameon=False, fontsize=fs - 0.5, handlelength=1.2, borderaxespad=0.1,
-                   handletextpad=0.3, labelspacing=0.2)
+    if legend:
+        axes[0].legend(loc="lower left", frameon=False, fontsize=fs - 0.5, handlelength=1.2, borderaxespad=0.1,
+                       handletextpad=0.3, labelspacing=0.2)
     return axes
 
 
@@ -316,6 +317,132 @@ def fig_5_2():
                              ec=mf.INK2, zorder=10))
     for ext in ("pdf", "png"):
         fig.savefig(os.path.join(OUT, "fig_5_2." + ext), dpi=300)
+    plt.close(fig)
+
+
+def fig_5_2_v2():
+    """Figure 2 with each topology block as its own panel. Printed letters: (a) phased vs blind J_seg and
+    (b) missed + false species, stacked between the topology columns; (c) truth, (d) RCK MC, (e) CoRAL,
+    (f) CE (nested case s15001, cluster render); (g) structure vs S; one legend at the bottom."""
+    from matplotlib.patches import Rectangle, Patch
+    _, main, _ = mf.load(os.path.join(HERE, "combined_table.tsv"), "walks_dropped")
+    main = mcf.as_classes(main)
+    rck = main[main.m == "rck_mc"].copy()
+    img = plt.imread(os.path.join(TOPO, "hard_S2_s15001", "topology_compare_ce_2col_walks_dropped.png"))
+    # blocks of the 300-dpi render (rows, columns), measured from its blank rows and columns
+    crops = {"b": (0, 611, 0, 975), "c": (674, 1401, 0, 975), "d": (0, 652, 980, 1950),
+             "e": (715, 2394, 980, 1950)}
+    s, dpi = 0.79, 300.0
+    size = {k: ((x1 - x0) / dpi * s, (y1 - y0) / dpi * s) for k, (y0, y1, x0, x1) in crops.items()}
+
+    W, H, m, gap, leg_h = 6.5, 6.78, 0.07, 0.10, 0.34
+    fig = plt.figure(figsize=(W, H))
+    fx = lambda x: x / W
+    fy = lambda y: y / H
+    top = H - m
+    # right column: CoRAL above CE; left column: truth above RCK MC
+    xr = W - m - size["d"][0]
+    xl = m + 0.03
+    pos = {"d": (xr, top - size["d"][1]), "b": (xl, top - size["b"][1])}
+    pos["e"] = (xr, pos["d"][1] - gap - size["e"][1])
+    pos["c"] = (xl, pos["b"][1] - gap - size["c"][1])
+    for k, (y0, y1, x0, x1) in crops.items():
+        ax = fig.add_axes([fx(pos[k][0]), fy(pos[k][1]), fx(size[k][0]), fy(size[k][1])])
+        ax.imshow(img[y0:y1, x0:x1], interpolation="lanczos")
+        ax.axis("off")
+    mid_l, mid_r = xl + size["b"][0] + 0.06, xr - 0.06          # column between the two topology columns
+    low_top = pos["c"][1] - gap                                   # area under the left column
+    bot = m + leg_h + 0.04
+
+    # (f) phased vs blind J_seg, top of the middle column
+    fw = mid_r - mid_l - 0.42
+    ax_f = fig.add_axes([fx(mid_l + 0.33), fy(top - 0.42 - fw), fx(fw), fy(fw)])
+    ax_f.plot([0, 1], [0, 1], color=mf.MUTED, lw=0.7, ls="--", zorder=1)
+    for cl in CLASSES:
+        q = rck[rck["class"] == cl]
+        ax_f.scatter(q.blind_jseg_best_mean, q.phased_jseg_best_mean, s=9, marker=mf.MARKER[cl],
+                     color=mf.COLOR["rck_mc"], edgecolors="white", linewidths=0.4, zorder=3)
+    ax_f.set_xlim(0.6, 1.02)
+    ax_f.set_ylim(0.6, 1.02)
+    ax_f.set_xticks([0.6, 0.8, 1.0])
+    ax_f.set_yticks([0.6, 0.8, 1.0])
+    ax_f.tick_params(labelsize=5.5, length=2, pad=1)
+    ax_f.set_xlabel("$J_{\\mathrm{seg}}$, blind", fontsize=6, labelpad=1)
+    ax_f.set_ylabel("$J_{\\mathrm{seg}}$, phased", fontsize=6, labelpad=1)
+    n11 = int(((rck.blind_jseg_best_mean > 0.999) & (rck.phased_jseg_best_mean > 0.999)).sum())
+    ax_f.set_title("RCK MC: {} of {}\ncases at (1, 1)".format(n11, len(rck)), fontsize=6, pad=2, color=mf.INK)
+    f_bot = top - 0.42 - fw - 0.38
+
+    # (g) missed + false species per case, transposed: cases down the page
+    rck["errors_within"] = rck.n_missed + rck.n_false
+    rck["errors_absolute"] = rck.n_missed_absolute + rck.n_false_absolute
+    srt = rck.sort_values(["class", "S", "name"], ascending=[False, True, True])
+    g_top, g_bot = f_bot - 0.42, low_top + 0.36
+    ax_g = fig.add_axes([fx(mid_l + 0.42), fy(g_bot), fx(mid_r - mid_l - 0.52), fy(g_top - g_bot)])
+    y = np.arange(len(srt))
+    for yi, a, wv in zip(y, srt.errors_absolute, srt.errors_within):
+        if a != wv:
+            ax_g.plot([wv, a], [yi, yi], color=mf.MUTED, lw=0.7, zorder=1)
+    ax_g.scatter(srt.errors_absolute, y, s=7, facecolors="white", edgecolors=mf.COLOR["rck_mc"], linewidths=0.7,
+                 zorder=3, label="absolute A/B")
+    ax_g.scatter(srt.errors_within, y, s=7, color=mf.COLOR["rck_mc"], edgecolors="white", linewidths=0.3,
+                 zorder=4, label="within blocks")
+    groups = list(zip(srt["class"], srt.S))
+    centers, names = [], []
+    for grp in dict.fromkeys(groups):
+        idx = [i for i, hh in enumerate(groups) if hh == grp]
+        centers.append(np.mean(idx))
+        names.append("{} {}".format({"simple": "disc.", "hard": "nest.", "sibling": "sib."}[grp[0]], int(grp[1])))
+        if idx[0] > 0:
+            ax_g.axhline(idx[0] - 0.5, color=mf.GRID, lw=0.8, zorder=0)
+    ax_g.set_yticks(centers)
+    ax_g.set_yticklabels(names, fontsize=5)
+    ax_g.invert_yaxis()
+    ax_g.set_ylim(len(srt) - 0.5, -0.5)
+    ax_g.tick_params(axis="y", length=0, pad=1)
+    ax_g.tick_params(axis="x", labelsize=5.5, length=2, pad=1)
+    ax_g.set_xticks([0, 3, 6])
+    ax_g.grid(axis="y", visible=False)
+    ax_g.set_xlabel("missed + false\nspecies (RCK MC)", fontsize=6, labelpad=1)
+    ax_g.legend(loc="lower left", bbox_to_anchor=(-0.45, 1.0), ncol=1, frameon=False, fontsize=5.5,
+                borderaxespad=0.1, handletextpad=0.2, labelspacing=0.2)
+
+    # (a) structure vs S, the area under the left column
+    a_left, a_right = xl + 0.36, mid_r - 0.02
+    _structure_panels(fig, (fx(a_left), fy(bot + 0.34), fx(a_right - a_left), fy(low_top - 0.30 - bot - 0.34)), main,
+                      legend=False)
+
+    # one legend at the bottom: haplotypes, methods, classes
+    hand = [Patch(color="#2a7ab9", label="haplotype A"), Patch(color=mf.COLOR["rck_mc"], label="haplotype B"),
+            Patch(color="#a0a0a0", label="no allele (CoRAL, CE)")]
+    hand += [Line2D([], [], color=mf.COLOR[k], lw=1.4, marker="o", markersize=3, label=mf.LABEL[k])
+             for k in mf.METHODS]
+    hand += [Line2D([], [], marker=mf.MARKER[cl], linestyle="", markersize=4, markerfacecolor="white",
+                    markeredgecolor=mf.INK2, label=mf.CLASS_LABEL[cl]) for cl in CLASSES]
+    fig.legend(handles=hand, loc="center", bbox_to_anchor=(0.5, fy(m + leg_h / 2)), ncol=9, frameon=False,
+               fontsize=5.6, handlelength=1.4, handletextpad=0.35, columnspacing=0.9)
+
+    # boxes and letters
+    ec = dict(fill=False, lw=0.8, ec=mf.MUTED, zorder=10, transform=fig.transFigure)
+    R = lambda x0, y0, x1, y1: fig.add_artist(Rectangle((fx(x0), fy(y0)), fx(x1 - x0), fy(y1 - y0), **ec))
+    p = 0.03
+    lt = dict(fontsize=10, fontweight="bold", color=mf.INK, ha="left", va="top")
+    # printed letters: (a) phased vs blind, (b) errors, (c) truth, (d) RCK MC, (e) CoRAL, (f) CE, (g) structure
+    shown = {"b": "c", "c": "d", "d": "e", "e": "f"}
+    for k in "bcde":
+        x0, y0 = pos[k]
+        R(x0 - p, y0 - p, x0 + size[k][0] + p, y0 + size[k][1] + p)
+        fig.text(fx(x0 + size[k][0] - 0.16), fy(y0 + size[k][1] - 0.01), shown[k], **lt)
+    R(mid_l, f_bot, mid_r, top + p)                                   # phased vs blind
+    fig.text(fx(mid_l + 0.04), fy(top - 0.01), "a", **lt)
+    R(mid_l, low_top, mid_r, f_bot - 0.06)                            # missed + false
+    fig.text(fx(mid_l + 0.04), fy(f_bot - 0.08), "b", **lt)
+    R(xl - p, bot, mid_r, low_top - 0.04)                             # structure vs S
+    fig.text(fx(xl + 0.01), fy(low_top - 0.06), "g", **lt)
+    fig.add_artist(Rectangle((0.004, 0.004), 0.992, 0.992, transform=fig.transFigure, fill=False, lw=1.0,
+                             ec=mf.INK2, zorder=10))
+    for ext in ("pdf", "png"):
+        fig.savefig(os.path.join(OUT, "fig_5_2_v2." + ext), dpi=300)
     plt.close(fig)
 
 

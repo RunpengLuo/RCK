@@ -38,9 +38,34 @@ def class_of_case(name):
 
 def panel_letter(fig, ax, letter, dx=-0.02, dy=0.0):
     pos = ax.get_position()
-    fig.text(pos.x0 + dx, pos.y1 + dy, letter, fontsize=11, fontweight="bold", ha="right", va="bottom",
-             color=mf.INK)
+    return fig.text(pos.x0 + dx, pos.y1 + dy, letter, fontsize=11, fontweight="bold", ha="right",
+                    va="bottom", color=mf.INK)
 
+
+def box_panels(fig, groups, pad=0.010, outer_pad=0.006, gap=0.012):
+    """Box each panel group (a list of artists), all boxes sharing one width, and box the figure."""
+    from matplotlib.patches import Rectangle
+    from matplotlib.transforms import Bbox
+    fig.canvas.draw()
+    r = fig.canvas.get_renderer()
+    inv = fig.transFigure.inverted()
+    boxes = []
+    for artists in groups:
+        bb = Bbox.union([a.get_window_extent(r) if hasattr(a, "get_text") else a.get_tightbbox(r)
+                         for a in artists])
+        (x0, y0), (x1, y1) = inv.transform([[bb.x0, bb.y0], [bb.x1, bb.y1]])
+        boxes.append([x0 - pad, y0 - pad, x1 + pad, y1 + pad])
+    left = min(b[0] for b in boxes)
+    right = max(b[2] for b in boxes)
+    for k, (x0, y0, x1, y1) in enumerate(boxes):
+        if k + 1 < len(boxes):  # keep a gap to the box below
+            y0 = max(y0, boxes[k + 1][3] + gap / 2)
+        if k > 0:
+            y1 = min(y1, boxes[k - 1][1] - gap / 2)
+        fig.add_artist(Rectangle((left, y0), right - left, y1 - y0, transform=fig.transFigure,
+                                 fill=False, lw=0.8, ec=mf.MUTED, zorder=10))
+    fig.add_artist(Rectangle((outer_pad, outer_pad), 1 - 2 * outer_pad, 1 - 2 * outer_pad,
+                             transform=fig.transFigure, fill=False, lw=1.0, ec=mf.INK2, zorder=10))
 
 def fig_5_1():
     _, main, _ = mf.load(os.path.join(HERE, "combined_table.tsv"), "walks_dropped")
@@ -48,9 +73,9 @@ def fig_5_1():
     vs = pd.read_csv(os.path.join(OUT, "figure_data", "vs_pairs.tsv"), sep="\t")
     vs["class"] = vs["case"].map(class_of_case)
 
-    fig = plt.figure(figsize=(6.5, 6.3))
-    gs = fig.add_gridspec(3, 3, height_ratios=[1.0, 1.0, 0.62], hspace=0.66, wspace=0.28,
-                          left=0.1, right=0.97, top=0.92, bottom=0.06)
+    fig = plt.figure(figsize=(6.5, 6.6))
+    gs = fig.add_gridspec(3, 3, height_ratios=[1.0, 1.0, 0.62], hspace=0.95, wspace=0.28,
+                          left=0.12, right=0.96, top=0.86, bottom=0.075)
 
     # (a) CN recall vs precision
     axes_a = [fig.add_subplot(gs[0, k]) for k in range(3)]
@@ -122,10 +147,12 @@ def fig_5_1():
                        label="mean (a)"),
                 Line2D([], [], color=mf.MUTED, lw=0.9, ls="--", label="y = x (b)"),
                 Line2D([], [], color=mf.INK, lw=1.5, label="mean (c)")]
-    fig.legend(handles=handles, loc="upper center", bbox_to_anchor=(0.53, 1.0), ncol=6, frameon=False,
+    fig.legend(handles=handles, loc="upper center", bbox_to_anchor=(0.53, 0.99), ncol=6, frameon=False,
                fontsize=7, handletextpad=0.3, columnspacing=1.0)
+    letters = {}
     for ax, letter in ((axes_a[0], "a"), (axes_b[0], "b"), (ax_c, "c")):
-        panel_letter(fig, ax, letter, dx=-0.055, dy=0.035)
+        letters[letter] = panel_letter(fig, ax, letter, dx=-0.055, dy=0.035)
+    box_panels(fig, [axes_a + [letters["a"]], axes_b + [letters["b"]], [ax_c, letters["c"]]])
 
     for ext in ("pdf", "png"):
         fig.savefig(os.path.join(OUT, "fig_5_1." + ext))
